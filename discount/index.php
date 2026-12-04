@@ -56,27 +56,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 ?>
 <div class="personal-discount">
-    <div class="personal-discount__intro">
-        <p>Получите код скидки для своего аккаунта или проверьте размер скидки по выданному коду.</p>
-        <span class="personal-discount__mark" aria-hidden="true">%</span>
-    </div>
-
     <div class="personal-discount__grid">
-        <section class="personal-discount__panel" aria-labelledby="discount-issue-title">
-            <h2 id="discount-issue-title">Получить скидку</h2>
-            <p>Нажмите кнопку, чтобы узнать размер скидки и получить персональный код.</p>
+        <section class="personal-discount__panel personal-discount__intro" aria-labelledby="discount-issue-title">
+            <h2 id="discount-issue-title">Персональный код</h2>
+            <?php if ($issued === null): ?>
+                <p class="personal-discount__offer">
+                    <strong class="personal-discount__figure">1&thinsp;–&thinsp;50%</strong>
+                    <span>Размер скидки определяется случайно.</span>
+                </p>
+            <?php else: ?>
+                <div class="personal-discount__ticket" role="status">
+                    <strong>Ваша скидка <span class="personal-discount__figure"><?= (int) $issued['percent'] ?>%</span></strong>
+                    <p class="personal-discount__ticket-code">
+                        Код скидки <code><?= htmlspecialcharsbx($issued['code']) ?></code>
+                    </p>
+                    <p class="personal-discount__ticket-hint">Сохраните код, чтобы проверить скидку позже.</p>
+                </div>
+            <?php endif; ?>
             <form method="post" action="/discount/">
                 <input type="hidden" name="sessid" value="<?= htmlspecialcharsbx(bitrix_sessid()) ?>">
                 <input type="hidden" name="discount_action" value="issue">
                 <button class="personal-discount__button" type="submit">Получить скидку</button>
             </form>
 
-            <?php if ($issued !== null): ?>
-                <div class="personal-discount__notice" role="status">
-                    <strong>Ваша скидка <?= (int) $issued['percent'] ?>%</strong>
-                    <p>Код скидки <code><?= htmlspecialcharsbx($issued['code']) ?></code></p>
-                </div>
-            <?php elseif ($activeAction === 'issue' && $error !== null): ?>
+            <?php if ($activeAction === 'issue' && $error !== null): ?>
                 <p class="personal-discount__notice personal-discount__notice--error" role="alert">
                     <?= htmlspecialcharsbx($error) ?>
                 </p>
@@ -84,7 +87,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         </section>
 
         <section class="personal-discount__panel" aria-labelledby="discount-check-title">
-            <h2 id="discount-check-title">Проверить скидку</h2>
+            <h2 id="discount-check-title">Уже есть код?</h2>
             <p>Введите код, полученный в этом аккаунте.</p>
             <form method="post" action="/discount/">
                 <input type="hidden" name="sessid" value="<?= htmlspecialcharsbx(bitrix_sessid()) ?>">
@@ -108,5 +111,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <?php endif; ?>
         </section>
     </div>
+    <dl class="personal-discount__terms">
+        <div>
+            <dt>В течение 1 часа</dt>
+            <dd>При повторном запросе выдаётся тот же код.</dd>
+        </div>
+        <div>
+            <dt>В течение 3 часов</dt>
+            <dd>Код действует с момента выдачи.</dd>
+        </div>
+    </dl>
 </div>
 <?php require $_SERVER['DOCUMENT_ROOT'] . '/bitrix/footer.php'; ?>
