@@ -22,6 +22,7 @@ $issued = null;
 $checkedPercent = null;
 $activeAction = null;
 $error = null;
+$userId = (int) $USER->GetID();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['discount_action'] ?? null;
@@ -36,8 +37,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             try {
                 require_once $_SERVER['DOCUMENT_ROOT'] . '/local/lib/DiscountService.php';
                 $service = new DiscountService();
-                $userId = (int) $USER->GetID();
-
                 if ($action === 'issue') {
                     $issued = $service->issue($userId);
                 } else {
@@ -52,6 +51,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $error = 'Не удалось выполнить действие. Повторите попытку позже.';
             }
         }
+
+        $now = time();
+        $resultId = bin2hex(random_bytes(16));
+        $results = $_SESSION['personal_discount_results'] ?? [];
+        $results = array_filter($results, static fn(array $result): bool => $result['expiresAt'] > $now);
+        $results[$resultId] = [
+            'userId' => $userId,
+            'expiresAt' => $now + 1800,
+            'action' => $activeAction,
+            'issued' => $issued,
+            'checkedPercent' => $checkedPercent,
+            'error' => $error,
+        ];
+        $_SESSION['personal_discount_results'] = array_slice($results, -10, null, true);
+
+        header('Location: /discount/?result=' . $resultId . '#discount-' . $action . '-result', true, 303);
+        exit;
+    }
+}
+
+$resultId = $_GET['result'] ?? null;
+if (is_string($resultId) && preg_match('/\A[0-9a-f]{32}\z/', $resultId)) {
+    $result = $_SESSION['personal_discount_results'][$resultId] ?? null;
+    if ($result !== null && $result['userId'] === $userId && $result['expiresAt'] > time()) {
+        $activeAction = $result['action'];
+        $issued = $result['issued'];
+        $checkedPercent = $result['checkedPercent'];
+        $error = $result['error'];
     }
 }
 ?>
@@ -65,7 +92,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <span>Размер скидки определяется случайно.</span>
                 </p>
             <?php else: ?>
-                <div class="personal-discount__ticket" role="status">
+                <div id="discount-issue-result" class="personal-discount__ticket" role="status" tabindex="-1" autofocus>
                     <strong>Ваша скидка <span class="personal-discount__figure"><?= (int) $issued['percent'] ?>%</span></strong>
                     <p class="personal-discount__ticket-code">
                         Код скидки <code><?= htmlspecialcharsbx($issued['code']) ?></code>
@@ -80,7 +107,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </form>
 
             <?php if ($activeAction === 'issue' && $error !== null): ?>
-                <p class="personal-discount__notice personal-discount__notice--error" role="alert">
+                <p id="discount-issue-result" class="personal-discount__notice personal-discount__notice--error"
+                   role="alert" tabindex="-1" autofocus>
                     <?= htmlspecialcharsbx($error) ?>
                 </p>
             <?php endif; ?>
@@ -101,11 +129,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             </form>
 
             <?php if ($checkedPercent !== null): ?>
-                <p class="personal-discount__notice" role="status">
+                <p id="discount-check-result" class="personal-discount__notice" role="status" tabindex="-1" autofocus>
                     Ваша скидка <strong><?= (int) $checkedPercent ?>%</strong>
                 </p>
             <?php elseif ($activeAction === 'check' && $error !== null): ?>
-                <p class="personal-discount__notice personal-discount__notice--error" role="alert">
+                <p id="discount-check-result" class="personal-discount__notice personal-discount__notice--error"
+                   role="alert" tabindex="-1" autofocus>
                     <?= htmlspecialcharsbx($error) ?>
                 </p>
             <?php endif; ?>

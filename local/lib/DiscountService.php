@@ -6,6 +6,7 @@ namespace TestTask;
 
 use Bitrix\Main\Application;
 use Bitrix\Main\DB\Connection;
+use Bitrix\Main\DB\DuplicateEntryException;
 use InvalidArgumentException;
 use Throwable;
 
@@ -13,6 +14,7 @@ final class DiscountService
 {
     private const REUSE_SECONDS = 3600;
     private const VALID_SECONDS = 10800;
+    private const CODE_ATTEMPTS = 5;
 
     private readonly Connection $connection;
 
@@ -53,12 +55,8 @@ final class DiscountService
                 $code = $row['CODE'];
                 $percent = (int) $row['PERCENT'];
             } else {
-                $code = strtoupper(bin2hex(random_bytes(9)));
                 $percent = random_int(1, 50);
-                $this->connection->queryExecute("
-                    INSERT INTO b_test_task_discount (USER_ID, CODE, PERCENT, ISSUED_AT)
-                    VALUES ({$userId}, '{$code}', {$percent}, {$issuedAt})
-                ");
+                $code = $this->insertCode($userId, $percent, $issuedAt);
             }
 
             $this->connection->commitTransaction();
@@ -68,6 +66,27 @@ final class DiscountService
         }
 
         return ['code' => $code, 'percent' => $percent];
+    }
+
+    private function insertCode(int $userId, int $percent, int $issuedAt): string
+    {
+        $attemptsLeft = self::CODE_ATTEMPTS;
+        do {
+            $code = strtoupper(bin2hex(random_bytes(9)));
+
+            try {
+                $this->connection->queryExecute("
+                    INSERT INTO b_test_task_discount (USER_ID, CODE, PERCENT, ISSUED_AT)
+                    VALUES ({$userId}, '{$code}', {$percent}, {$issuedAt})
+                ");
+                return $code;
+            } catch (DuplicateEntryException $exception) {
+                // InnoDB rolls back the failed insert and keeps the user lock.
+                if (--$attemptsLeft === 0) {
+                    throw $exception;
+                }
+            }
+        } while (true);
     }
 
     public function check(int $userId, string $code): ?int

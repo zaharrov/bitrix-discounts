@@ -108,9 +108,13 @@
     border-color: var(--discount-accent);
 }
 
-.personal-discount :is(input, button):focus-visible {
+.personal-discount :is(input, button, [tabindex="-1"]):focus-visible {
     outline: 2px solid var(--discount-ink);
     outline-offset: 3px;
+}
+
+.personal-discount :is(.personal-discount__notice, .personal-discount__ticket) {
+    scroll-margin-block: 1rem;
 }
 
 .personal-discount .personal-discount__notice {

@@ -18,7 +18,13 @@ $userId = filter_var(
 $prolog = $root ? $root . '/bitrix/modules/main/include/prolog_before.php' : '';
 
 if ($argc !== 3 || $userId === false || !is_file($prolog)) {
-    fwrite(STDERR, "Использование: php database/seed.php /путь/к/сайту ID_ТЕСТОВОГО_ПОЛЬЗОВАТЕЛЯ\n");
+    fwrite(STDERR, "Использование: php -d short_open_tag=On database/seed.php /путь/к/сайту ID_ТЕСТОВОГО_ПОЛЬЗОВАТЕЛЯ\n");
+    exit(1);
+}
+
+// The Business distribution includes core files that use short PHP tags.
+if (!filter_var(ini_get('short_open_tag'), FILTER_VALIDATE_BOOLEAN)) {
+    fwrite(STDERR, "Для загрузки ядра Битрикса запустите PHP с параметром -d short_open_tag=On.\n");
     exit(1);
 }
 

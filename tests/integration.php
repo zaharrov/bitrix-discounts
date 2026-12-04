@@ -19,6 +19,7 @@ namespace Bitrix\Main {
 
 namespace Bitrix\Main\DB {
     use PDO;
+    use PDOException;
     use PDOStatement;
 
     final class Connection
@@ -44,7 +45,14 @@ namespace Bitrix\Main\DB {
 
         public function queryExecute(string $sql): void
         {
-            $this->pdo->exec($sql);
+            try {
+                $this->pdo->exec($sql);
+            } catch (PDOException $exception) {
+                if (($exception->errorInfo[1] ?? null) === 1062) {
+                    throw new DuplicateEntryException($exception->getMessage(), 1062, $exception);
+                }
+                throw $exception;
+            }
         }
 
         public function query(string $sql): PDOStatement
@@ -60,6 +68,7 @@ namespace {
     use TestTask\DiscountService;
 
     require __DIR__ . '/../local/lib/DiscountService.php';
+    require __DIR__ . '/collision.php';
 
     function database(): PDO
     {
@@ -223,6 +232,63 @@ namespace {
             $previousCode = $results[0]['code'];
         }
         fwrite(STDOUT, "PASS six parallel issuances at first request and at rotation\n");
+
+        $historySql = 'SELECT ID, USER_ID, CODE, PERCENT, ISSUED_AT FROM b_test_task_discount ORDER BY ID';
+        $guardSql = 'SELECT USER_ID FROM b_test_task_discount_guard ORDER BY USER_ID';
+        $history = $pdo->query($historySql)->fetchAll();
+        $guards = $pdo->query($guardSql)->fetchAll();
+        $pdo->exec($schema);
+        expect($pdo->query($historySql)->fetchAll(), $history, 'Schema reapplication preserves exact discount history');
+        expect($pdo->query($guardSql)->fetchAll(), $guards, 'Schema reapplication preserves existing guards');
+        fwrite(STDOUT, "PASS reapplying the schema preserves records and guards\n");
+
+        // A second connection can hold locks independently of the connection used by the service.
+        $locker = database();
+        $locker->exec("USE `$database`");
+        $locker->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        $pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $locker->beginTransaction();
+
+        try {
+            // Reserve the index gap for a fresh buyer so the discount INSERT times out
+            // after the service has inserted the guard in its own transaction.
+            $locker->query('SELECT ID FROM b_test_task_discount WHERE USER_ID = 105 FOR UPDATE')->fetchAll();
+            $errorCode = null;
+            try {
+                $service->issue(105);
+            } catch (PDOException $error) {
+                $errorCode = $error->errorInfo[1] ?? null;
+            }
+
+            expect($errorCode, 1205, 'Discount INSERT fails with a database lock wait timeout');
+            expect($pdo->inTransaction(), false, 'Failed issuance closes the service transaction');
+            expect(countCodes($pdo, 105), 0, 'Failed issuance leaves no discount');
+            $guardCount = $pdo->query('SELECT COUNT(*) FROM b_test_task_discount_guard WHERE USER_ID = 105')->fetchColumn();
+            expect((int) $guardCount, 0, 'Failed issuance leaves no guard');
+        } finally {
+            $locker->rollBack();
+        }
+
+        $retried = $service->issue(105);
+        expect(countCodes($pdo, 105), 1, 'Retry creates exactly one discount');
+        expect($service->check(105, $retried['code']), $retried['percent'], 'Retry code is usable');
+        fwrite(STDOUT, "PASS SQL statement failure rolls back issuance and permits retry\n");
+
+        $locker->beginTransaction();
+        try {
+            $heldGuard = $locker->query(
+                'SELECT USER_ID FROM b_test_task_discount_guard WHERE USER_ID = 101 FOR UPDATE'
+            )->fetchColumn();
+            expect((int) $heldGuard, 101, 'First user guard exists and is locked');
+            $independent = $service->issue(106);
+            expect(countCodes($pdo, 106), 1, 'Independent user gets a discount while another guard is held');
+            expect($service->check(106, $independent['code']), $independent['percent'], 'Independent user code is usable');
+        } finally {
+            $locker->rollBack();
+        }
+        fwrite(STDOUT, "PASS another user can issue while a guard is locked\n");
+
+        testCollisions($pdo, $service, $start);
     } finally {
         $pdo->exec("DROP DATABASE `$database`");
     }
